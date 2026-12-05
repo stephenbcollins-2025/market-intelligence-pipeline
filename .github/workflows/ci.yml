@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Unit tests (Apps Script code against in-memory mocks)
+        run: npm test
+      - name: Secret scan (fail if a real secret, Sheet ID or web-app URL is committed)
+        run: |
+          if grep -rEn --exclude-dir=.git --exclude=ci.yml \
+            -e 'script\.google\.com/macros/s/[A-Za-z0-9_-]{20,}' \
+            -e 'docs\.google\.com/spreadsheets/d/[A-Za-z0-9_-]{30,}' \
+            -e 'spreadsheetId[" :=]+[A-Za-z0-9_-]{30,}' \
+            -e 'ghp_[A-Za-z0-9]{30,}' -e 'AKIA[0-9A-Z]{16}' . ; then
+            echo "Possible secret committed. Remove it and rotate it."; exit 1
+          fi
+          echo "No secrets found."

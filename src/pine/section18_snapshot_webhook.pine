@@ -1,0 +1,166 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// SNAPSHOT + EVENT WEBHOOK v3 (Pine Script v6 module)
+//
+// Integration module appended to the bottom of a private TradingView indicator. It is published
+// here to show the data contract and the alert design; the indicator it plugs into (scoring,
+// state machine, sizing) is NOT included, so this file references variables it defines
+// (edge, longScore, shortState, prevHigh, orbHigh, isIntra, newSession, nonTimeChart, stdTicker ...).
+//
+// On bar close, at most every N minutes (default 5), sends one JSON payload with the dashboard
+// values, session levels (Asia, London, NY midnight open, PDH/PDL, PWH/PWL, day range) and the
+// indicator's virtual model ledger. Each state change (DEVELOPING / CONFIRMED / ENTRY READY /
+// ENDED / FLATTEN) is sent as a separate JSON event. Both ride on ONE TradingView alert:
+// Condition = this indicator -> "Any alert() function call", Webhook URL = the Apps Script web app.
+//
+// Works on time charts (5m / 1H / 4H) and on range charts (e.g. 40-tick range), where bars have
+// no fixed close time.
+// Advisory data only. Nothing here places or manages orders.
+// ─────────────────────────────────────────────────────────────────────────────
+const string G10 = "10. Snapshot Webhook"
+sendSnapshot  = input.bool(false, "Send snapshot JSON on bar close", group=G10,
+     tooltip="Then create ONE alert on this chart: Condition = this indicator -> Any alert() function call, Webhook URL = your Apps Script web app URL.")
+snapEveryMins = input.int(5, "Send every N minutes", minval=1, maxval=1440, group=G10,
+     tooltip="Time charts: on bar closes aligned to N minutes. Range charts: on the first bar close at least N minutes after the last snapshot.")
+snapSecret    = input.string("CHANGE-ME", "Webhook secret (must match WEBHOOK_SECRET in the Apps Script)", group=G10)
+snapEvents    = input.bool(true, "Also send state-change events as JSON", group=G10)
+snapLabel     = input.string("", "Chart label in the Sheet (blank = timeframe)", group=G10,
+     tooltip="Set to 40R on a 40-tick range chart so the Sheet row is labelled 40R.")
+
+const string SNAP_TZ = "America/New_York"
+
+fJN(float v, string fmt) =>
+    na(v) ? "null" : str.tostring(v, fmt)
+fJS(string s) =>
+    "\"" + s + "\""
+fJB(bool b) =>
+    b ? "true" : "false"
+
+// Asia 20:00-24:00 ET (7-11 PM CT) and London 02:00-05:00 ET (1-4 AM CT), by bar open time.
+int snapNyHour = hour(time, SNAP_TZ)
+bool snapInAsia = isIntra and snapNyHour >= 20
+bool snapInLondon = isIntra and snapNyHour >= 2 and snapNyHour < 5
+var float asiaHi = na
+var float asiaLo = na
+var float londonHi = na
+var float londonLo = na
+if snapInAsia
+    if not snapInAsia[1]
+        asiaHi := high
+        asiaLo := low
+    else
+        asiaHi := math.max(nz(asiaHi, high), high)
+        asiaLo := math.min(nz(asiaLo, low), low)
+if snapInLondon
+    if not snapInLondon[1]
+        londonHi := high
+        londonLo := low
+    else
+        londonHi := math.max(nz(londonHi, high), high)
+        londonLo := math.min(nz(londonLo, low), low)
+
+// NY midnight open (first bar of the New York calendar day).
+int snapNyDay = dayofmonth(time, SNAP_TZ)
+var float nyMidOpen = na
+if isIntra and nz(ta.change(snapNyDay)) != 0
+    nyMidOpen := open
+
+// Running high/low of the current trading day (resets with the session anchor).
+var float dayHi = na
+var float dayLo = na
+if newSession
+    dayHi := high
+    dayLo := low
+else
+    dayHi := na(dayHi) ? high : math.max(dayHi, high)
+    dayLo := na(dayLo) ? low : math.min(dayLo, low)
+
+// Prior week high/low (completed weekly bar only, no repaint).
+string snapWTF = not nonTimeChart and timeframe.in_seconds() >= timeframe.in_seconds("W") ? timeframe.period : "W"
+[snapPWH, snapPWL] = request.security(stdTicker, snapWTF, [high[1], low[1]], lookahead=barmerge.lookahead_on)
+
+// Same dominant-side values the dashboard shows.
+bool snapDomLong = edge >= 0
+int snapDomState = snapDomLong ? longState : shortState
+string snapDomGrade = snapDomLong ? longGrade : shortGrade
+float snapDomQty = snapDomLong ? longContracts : shortContracts
+float snapDomStop = snapDomLong ? longInitialStop : shortInitialStop
+float snapDomRiskPts = snapDomLong ? longRiskPoints : shortRiskPoints
+float snapDomRiskUsd = snapDomLong ? longDollarRisk : shortDollarRisk
+float snapDomAPlusQty = snapDomLong ? longRiskOnlyQty : shortRiskOnlyQty
+bool snapDomWide = snapDomLong ? longStopWide : shortStopWide
+string snapDomPlaybook = snapDomLong ? longPlaybook : shortPlaybook
+string snapLiq = sweepLowR ? "SSL SWEEP" : sweepHighR ? "BSL SWEEP" :
+     failedDownR ? "FAILED DOWN" : failedUpR ? "FAILED UP" : "NONE"
+string snapStruct = bullCHOCHR ? "BULL CHOCH" : bearCHOCHR ? "BEAR CHOCH" : "NONE"
+string snapDisp = bullDispR ? "BULL" : bearDispR ? "BEAR" : "NONE"
+string snapGuard = str.replace(guardText, " | GUARD: ", "")
+string snapTF = snapLabel != "" ? snapLabel : timeframe.period
+
+// Time charts: bar closes aligned to N minutes. Range charts: bars have no fixed close time,
+// so send on the first bar close at least N minutes after the previous snapshot.
+var int snapLastMs = 0
+int snapNowMs = nonTimeChart ? timenow : nz(time_close)
+bool snapDue = nonTimeChart ? snapNowMs - snapLastMs >= snapEveryMins * 60000 :
+     int(math.floor(snapNowMs / 60000.0)) % snapEveryMins == 0
+
+if sendSnapshot and barstate.isconfirmed and snapDue
+    snapLastMs := snapNowMs
+    string j1 = "{\"type\":\"snapshot\",\"secret\":" + fJS(snapSecret) +
+         ",\"ver\":\"v16\",\"sym\":" + fJS(syminfo.ticker) + ",\"tf\":" + fJS(snapTF) +
+         ",\"bar_close_ms\":" + str.tostring(snapNowMs, "0") + ",\"close\":" + fJN(close, "0.####") +
+         ",\"state\":" + fJS((snapDomLong ? "L " : "S ") + fStateName(snapDomState) + " " + snapDomGrade) +
+         ",\"long_score\":" + fJN(longScore, "0") + ",\"long_grade\":" + fJS(longGrade) +
+         ",\"long_state\":" + fJS(fStateName(longState)) +
+         ",\"short_score\":" + fJN(shortScore, "0") + ",\"short_grade\":" + fJS(shortGrade) +
+         ",\"short_state\":" + fJS(fStateName(shortState)) + ",\"edge\":" + fJN(edge, "0")
+    string j2 = ",\"regime\":" + fJS(regimeText) + ",\"htf\":" + fJS(biasText) + ",\"guard\":" + fJS(snapGuard) +
+         ",\"adx\":" + fJN(adx, "0.#") + ",\"plus_di\":" + fJN(plusDI, "0.#") + ",\"minus_di\":" + fJN(minusDI, "0.#") +
+         ",\"atr\":" + fJN(atr, "0.##") + ",\"atr_ratio\":" + fJN(atrRatio, "0.##") +
+         ",\"rsi\":" + fJN(rsi, "0.#") + ",\"rvol\":" + fJN(useVolumeEff ? rvol : na, "0.##") +
+         ",\"liquidity\":" + fJS(snapLiq) + ",\"structure\":" + fJS(snapStruct) +
+         ",\"displacement\":" + fJS(snapDisp) + ",\"playbook\":" + fJS(snapDomPlaybook) +
+         ",\"entry_time_ok\":" + fJB(entryTimeOK)
+    string j3 = ",\"size\":" + fJN(snapDomQty, "0.########") + ",\"risk_usd\":" + fJN(snapDomRiskUsd, "0.##") +
+         ",\"aplus_fits\":" + fJN(snapDomAPlusQty, "0.########") + ",\"stop\":" + fJN(snapDomStop, "0.####") +
+         ",\"stop_pts\":" + fJN(snapDomRiskPts, "0.####") + ",\"stop_wide\":" + fJB(snapDomWide) +
+         ",\"model_pnl\":" + fJN(modelDailyPnL, "0.##") + ",\"model_losses\":" + str.tostring(modelLosses) +
+         ",\"model_pos\":" + str.tostring(modelPosition) + ",\"model_qty\":" + fJN(modelContracts, "0.########") +
+         ",\"model_locked\":" + fJB(modelLocked)
+    string j4 = ",\"vwap\":" + fJN(vwapValue, "0.####") + ",\"pdh\":" + fJN(prevHigh, "0.####") +
+         ",\"pdl\":" + fJN(prevLow, "0.####") + ",\"pdc\":" + fJN(prevClose, "0.####") +
+         ",\"pwh\":" + fJN(snapPWH, "0.####") + ",\"pwl\":" + fJN(snapPWL, "0.####") +
+         ",\"asia_h\":" + fJN(asiaHi, "0.####") + ",\"asia_l\":" + fJN(asiaLo, "0.####") +
+         ",\"london_h\":" + fJN(londonHi, "0.####") + ",\"london_l\":" + fJN(londonLo, "0.####") +
+         ",\"ny_mid_open\":" + fJN(nyMidOpen, "0.####") + ",\"day_h\":" + fJN(dayHi, "0.####") +
+         ",\"day_l\":" + fJN(dayLo, "0.####") + ",\"orb_h\":" + fJN(orbHigh, "0.####") +
+         ",\"orb_l\":" + fJN(orbLow, "0.####") + "}"
+    alert(j1 + j2 + j3 + j4, alert.freq_once_per_bar_close)
+
+// JSON events (the receiver writes them to the Events tab).
+fEvt(string evName, string side, string grade, float score, float stop, float stopPts, float qty, string pb) =>
+    "{\"type\":\"event\",\"secret\":" + fJS(snapSecret) + ",\"ver\":\"v16\",\"sym\":" + fJS(syminfo.ticker) +
+     ",\"tf\":" + fJS(snapTF) + ",\"event\":" + fJS(evName) + ",\"side\":" + fJS(side) +
+     ",\"grade\":" + fJS(grade) + ",\"score\":" + fJN(score, "0") + ",\"edge\":" + fJN(edge, "0") +
+     ",\"close\":" + fJN(close, "0.####") + ",\"stop\":" + fJN(stop, "0.####") +
+     ",\"stop_pts\":" + fJN(stopPts, "0.####") + ",\"size\":" + fJN(qty, "0.########") +
+     ",\"playbook\":" + fJS(pb) + ",\"bar_close_ms\":" + str.tostring(snapNowMs, "0") + "}"
+
+if sendSnapshot and snapEvents and barstate.isconfirmed
+    if longDevelopingAlert
+        alert(fEvt("DEVELOPING", "LONG", longGrade, longScore, longInitialStop, longRiskPoints, longContracts, longPlaybook), alert.freq_once_per_bar_close)
+    if shortDevelopingAlert
+        alert(fEvt("DEVELOPING", "SHORT", shortGrade, shortScore, shortInitialStop, shortRiskPoints, shortContracts, shortPlaybook), alert.freq_once_per_bar_close)
+    if longConfirmedAlert
+        alert(fEvt("CONFIRMED", "LONG", longGrade, longScore, longInitialStop, longRiskPoints, longContracts, longPlaybook), alert.freq_once_per_bar_close)
+    if shortConfirmedAlert
+        alert(fEvt("CONFIRMED", "SHORT", shortGrade, shortScore, shortInitialStop, shortRiskPoints, shortContracts, shortPlaybook), alert.freq_once_per_bar_close)
+    if longEntryAlert
+        alert(fEvt("ENTRY READY", "LONG", longGrade, longScore, longInitialStop, longRiskPoints, longContracts, longPlaybook), alert.freq_once_per_bar_close)
+    if shortEntryAlert
+        alert(fEvt("ENTRY READY", "SHORT", shortGrade, shortScore, shortInitialStop, shortRiskPoints, shortContracts, shortPlaybook), alert.freq_once_per_bar_close)
+    if longEndedAlert
+        alert(fEvt("SETUP ENDED", "LONG", longGrade, longScore, na, na, na, longPlaybook), alert.freq_once_per_bar_close)
+    if shortEndedAlert
+        alert(fEvt("SETUP ENDED", "SHORT", shortGrade, shortScore, na, na, na, shortPlaybook), alert.freq_once_per_bar_close)
+    if flattenAlert
+        alert(fEvt("FLATTEN TIME", "", "", na, na, na, na, ""), alert.freq_once_per_bar_close)
