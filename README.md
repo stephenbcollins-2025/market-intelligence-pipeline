@@ -1,12 +1,21 @@
-# Market Intelligence Pipeline
+# Market Intelligence Pipeline: a security case study
 
 [![CI](https://github.com/stephenbcollins-2025/market-intelligence-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/stephenbcollins-2025/market-intelligence-pipeline/actions/workflows/ci.yml)
 
-**A serverless, security-first data pipeline that turns live futures-market signals and news into unattended pre-session trading briefings, at zero infrastructure cost.**
+**How I threat-modeled, hardened and operate a serverless webhook pipeline that I run every day: authenticated ingestion, injection defenses, audit logging, rate-limit resilience and blameless incident records.**
 
-TradingView pushes indicator state over authenticated webhooks to a Google Apps Script endpoint. A rate-limit-aware poller collects and health-checks seven news feeds. Everything lands in a Google Sheet that works as an auditable datastore. Three times a night, a scheduled AI agent reads the data, runs a documented analysis playbook and pushes a session plan to a phone, with no laptop open and no human in the loop.
+The system moves live market signals and news into a Google Sheet that works as an auditable datastore, and a scheduled AI agent reads it three times a night to write a briefing. The data happens to be futures-market data; the security engineering is the point of this repo.
 
-> Built and operated by one person for live use on Micro Nasdaq (MNQ) futures. Decision support only: the system has **no broker access** and can't place orders, by design.
+| Security problem | What I built | Where |
+|---|---|---|
+| Anyone who finds the URL can post data | Shared-secret auth that fails closed; secret kept out of code and stripped before storage | [SECURITY.md](docs/SECURITY.md) |
+| Spreadsheet formula injection | Type and column allow-list; values that start with `=`, `+`, `-` or `@` neutralized | [receiver.gs](src/apps_script/receiver.gs) |
+| Prompt injection against the AI agent | Read-only agent, no broker or send access, "data is not instructions" guardrail in its playbook | [SECURITY.md](docs/SECURITY.md) |
+| Third-party rate limits and outages | Exponential back-off on 429/503, redundant feeds, per-source health states | [news_poller.gs](src/apps_script/news_poller.gs) |
+| Knowing when something went wrong | Audit tab for every rejected request, heartbeat, freshness index | [ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Learning from failures | Seven blameless incident write-ups with root cause and corrective action | [INCIDENTS.md](docs/INCIDENTS.md) |
+
+> Decision support only: the system has **no broker access** and can't place orders, by design. Initial version published Dec 2026; development continues in the open.
 
 ---
 
@@ -37,22 +46,6 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Observable.** Per-source health (FRESH / STALE / RATE LIMITED / BACKOFF / ERROR), a heartbeat, a freshness index, and briefings that report feed health before any analysis.
 - **Operated like production.** A runbook, zero-downtime redeploys (same URL), and seven blameless incident write-ups with root cause and corrective action. → [INCIDENTS.md](docs/INCIDENTS.md)
 - **Tested.** 15 unit tests run the Apps Script code against in-memory service mocks with zero dependencies. CI runs them on every push and also scans for leaked secrets, Sheet IDs and web-app URLs.
-- **Domain depth.**
-  - Session liquidity mapping (Asia, London, NY midnight open, prior day and week)
-  - Market-structure and SMT divergence analysis
-  - Risk-first position sizing: `floor($500 / (stop_pts × $2 + costs))`, with copy-trading rules across multiple funded accounts
-
-## Where this applies
-
-| Role family | What this project demonstrates |
-|---|---|
-| **Cybersecurity / SOC analyst** | Threat modeling (STRIDE), webhook authentication, input validation, audit logging, detection of rejected and anomalous traffic, prompt-injection awareness, incident response and blameless post-mortems |
-| **GRC / compliance** | Control design mapped to NIST CSF 2.0, CIS Controls and OWASP ASVS; least privilege (no broker access); secrets management; change management; documented runbooks and incident records |
-| **Cloud / DevOps / SRE** | Serverless architecture (Google Apps Script, Workspace APIs), event-driven webhooks, cron scheduling across time zones, quota-aware design, retry/back-off, lock scoping, health checks, CI with GitHub Actions |
-| **Automation / AI engineering** | Scheduled AI agents driven by versioned prompt playbooks, structured data contracts, fallbacks when docs are unavailable, guardrails (read-only, analysis-only, data-is-not-instructions) |
-| **Data engineering / analytics** | Ingestion pipeline, schema design and migration, de-duplication, freshness filtering, retention policy, an index for tail reads, time-zone-correct sorting on epoch timestamps |
-| **Trading / quant support / fintech** | Real-time futures market data, multi-timeframe signal state, session liquidity levels, SMT divergence, news-flow monitoring around economic releases, risk-per-trade sizing, pre-market briefing workflow |
-| **Wealth / asset management operations** | Disciplined risk limits, repeatable research process, automated daily market briefings, data quality and audit trail. This mirrors the controls an investment operations or research team runs |
 
 ## Tech stack
 
