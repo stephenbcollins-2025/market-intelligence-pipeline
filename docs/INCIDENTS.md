@@ -45,3 +45,36 @@ Real problems hit while building and running the pipeline, written up the way an
 **Root cause:** Header was only written when a tab was created.
 **Fix:** `sheet_()` now migrates a header-only tab to the new header automatically; tabs that already hold data are never rewritten. Covered by a unit test.
 **Lesson:** Schema migrations need a defined path, even for a spreadsheet.
+
+### INC-008: Webhooks dropped at busy bar closes
+**Impact:** Five snapshots were lost on one morning, at the 6:29 and 9:00 AM closes. The 9:00 close is inside the main session.
+**Root cause:** When several charts close a bar together, their webhooks arrive within seconds and compete for one script lock. Requests that could not get it in time replied `busy` and discarded the message.
+**Detection:** A review of `Debug`, where every drop is recorded (the practice adopted after INC-004).
+**Fix:** A busy request appends its message to an `Inbox` tab, which needs no lock, and the next request that holds the lock drains it. Queued messages arrive late, so `Latest` now refuses to replace a newer bar with an older one, and a message key stops double writes.
+**Verified:** On 2026-12-17, through 2 PM CT, 61 messages were queued and none dropped.
+**Lesson:** Under contention, decouple accepting a message from processing it. Then handle what a queue introduces: late and repeated messages.
+
+### INC-009: The watchdog crashed before it could send its alert
+**Impact:** The health check failed partway through, so its status block and alert e-mail were skipped. The tool meant to report failures was the one failing.
+**Root cause:** The job table on the Health tab had nine rows. The first day a tenth job ran, the write size no longer matched and threw. The alert was sent after the drawing step.
+**Fix:** The table is bounded to nine rows. In this repo's edition the alert is also sent *before* the tab is drawn, and a unit test forces a drawing failure to prove the alert still goes out.
+**Lesson:** In a monitor, do the critical action first and the cosmetic one last. Test the monitor's own failure path.
+
+### INC-010: A compute quota turned into missing data
+**Impact:** 75 scored events from two morning sessions were permanently recorded as `NO DATA`.
+**Root cause:** Two faults in a chain. Background jobs used up the daily runtime budget by mid-morning, so scoring paused as designed. When it resumed, it looked back a fixed number of rows (about 10 hours), and the morning was already outside that window.
+**Fix:** Look-back now starts before the last *good* run instead of a fixed distance. Jobs were made cheaper: fewer runs, reading only the rows needed, and far fewer slow date-formatting calls. The Health tab names what is paused.
+**Status:** Look-back fix in place. The runtime reduction was installed on 2026-12-17, after that day's budget was already spent, and is being measured.
+**Lesson:** Graceful degradation has two halves: pausing safely and catching up completely. I had only designed the first.
+
+### INC-011: False alarms trained the operator to ignore alerts
+**Impact:** Every evening, slow charts were reported as stale for up to four hours after the market reopened, and the same e-mail was sent again and again.
+**Root cause:** A 4-hour chart can't produce a new bar until four hours after the reopen, but one freshness rule applied to every chart. Separately, the alert text contained "minutes since last bar", so each message looked new to the duplicate check.
+**Fix:** A `WAITING FIRST BAR` state that depends on the chart's timeframe. Alert text no longer contains changing numbers, repeats stop after three, and a recovery notice closes the loop.
+**Lesson:** Alert fatigue is a reliability problem. Build the duplicate key from what is wrong, not from the message text.
+
+### INC-012: Missing prices recorded as "no reaction"
+**Impact:** Some headlines were logged as moving the market by exactly 0 points. They had been published while the price feed had a gap, so the real move was unknown.
+**Root cause:** The job used the nearest available bar both before and after the headline. In a gap those are the same bar, and the difference is zero.
+**Fix:** A headline is scored only if prices really cover the period. Otherwise it waits, and after an hour it is recorded as `NO DATA` with the reason. Existing false rows were repaired.
+**Lesson:** Zero and unknown are different values. Storing one as the other corrupts every average built on it.
