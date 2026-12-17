@@ -1,5 +1,5 @@
 /**
- * Chedaverse news poller (Google Apps Script) v3.3
+ * News poller (Google Apps Script) v3.3
  * Add as a NEW FILE in the same Apps Script project as the snapshot receiver
  * (Extensions > Apps Script > + > Script > name it "News"). The receiver (Code.gs) is untouched,
  * and the web app URL does not change, so no redeploy is needed for this file.
@@ -120,7 +120,7 @@ function runPoll_() {
       headers: {
         'Cache-Control': 'no-cache, no-store, max-age=0',
         'Pragma': 'no-cache',
-        'User-Agent': 'Mozilla/5.0 (Chedaverse news poller)'
+        'User-Agent': 'Mozilla/5.0 (market-intelligence-pipeline)'
       }
     };
   });

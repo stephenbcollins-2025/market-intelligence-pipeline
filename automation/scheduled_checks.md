@@ -1,12 +1,13 @@
 # Scheduled checks
 
-Three cloud scheduled tasks (cron with `CRON_TZ=America/Chicago`, Mon–Fri) run the playbook in short form and push the result to a phone. They run with read-only access to the Sheet and web search; they have no access to any broker or to the trader's computer.
+Four cloud scheduled tasks (cron with `CRON_TZ=America/Chicago`, Mon–Fri) run the playbook in short form and push the result to a phone. They read the Sheet, use web search and log their plan to one tab; they have no access to any broker or to the trader's computer.
 
 | Check | Time (CT) | Cron | Focus |
 |---|---|---|---|
 | 1. Pre-London | 12:45 AM | `CRON_TZ=America/Chicago 45 0 * * 1-5` | Prior day + Asia range → London plan |
 | 2. Post-London | 4:10 AM | `CRON_TZ=America/Chicago 10 4 * * 1-5` | What London did → NY plan |
 | 3. NY pre-market | 7:05 AM | `CRON_TZ=America/Chicago 5 7 * * 1-5` | Whole overnight + 7:30 data → NY AM plan (8:30–11:00) |
+| 4. Post-session review | 12:10 PM | `CRON_TZ=America/Chicago 10 12 * * 1-5` | Plans against what happened |
 
 ## Prompt template (Check 2 shown; the others differ only in focus and output headings)
 

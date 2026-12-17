@@ -30,8 +30,12 @@ const string SNAP_TZ = "America/New_York"
 
 fJN(float v, string fmt) =>
     na(v) ? "null" : str.tostring(v, fmt)
+// Escapes backslash, quote and newline so a label can never break out of its JSON string.
 fJS(string s) =>
-    "\"" + s + "\""
+    string e = str.replace_all(s, "\\", "\\\\")
+    e := str.replace_all(e, "\"", "\\\"")
+    e := str.replace_all(e, "\n", "\\n")
+    "\"" + e + "\""
 fJB(bool b) =>
     b ? "true" : "false"
 

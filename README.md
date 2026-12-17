@@ -2,84 +2,79 @@
 
 [![CI](https://github.com/stephenbcollins-2025/market-intelligence-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/stephenbcollins-2025/market-intelligence-pipeline/actions/workflows/ci.yml)
 
-**How I threat-modeled, hardened and operate a serverless webhook pipeline that I run every day: authenticated ingestion, injection defenses, audit logging, rate-limit resilience and blameless incident records.**
+**How I threat-modeled, hardened and operate a serverless webhook pipeline that I use every trading day.**
 
-The system moves live market signals and news into a Google Sheet that works as an auditable datastore, and a scheduled AI agent reads it three times a night to write a briefing. The data happens to be futures-market data; the security engineering is the point of this repo.
+Sixteen live charts post market data to an authenticated endpoint. A scheduler polls news, watches data freshness and scores past signals. A scheduled AI agent reads the result and writes a briefing. The data happens to be futures-market data; the security and operations engineering is the point of this repo.
 
-| Security problem | What I built | Where |
+| | |
+|---|---|
+| **Load** | 16 chart feeds, about 230 snapshots an hour, arriving in bursts at each bar close |
+| **Reliability** | On Dec 17, 2026 (through 2 PM CT): 61 messages hit a busy lock, 61 queued, **0 dropped** |
+| **Cost** | $0 infrastructure, designed around a 90-minute daily compute quota |
+| **Quality** | 38 unit tests, CI secret scan, 12 blameless incident write-ups |
+
+> Decision support only. The system has **no broker access** and can't place orders, by design.
+
+## Problems and controls
+
+| Problem | What I built | Where |
 |---|---|---|
-| Anyone who finds the URL can post data | Shared-secret auth that fails closed; secret kept out of code and stripped before storage | [SECURITY.md](docs/SECURITY.md) |
-| Spreadsheet formula injection | Type and column allow-list; values that start with `=`, `+`, `-` or `@` neutralized | [receiver.gs](src/apps_script/receiver.gs) |
-| Prompt injection against the AI agent | Read-only agent, no broker or send access, "data is not instructions" guardrail in its playbook | [SECURITY.md](docs/SECURITY.md) |
-| Third-party rate limits and outages | Exponential back-off on 429/503, redundant feeds, per-source health states | [news_poller.gs](src/apps_script/news_poller.gs) |
-| Knowing when something went wrong | Audit tab for every rejected request, heartbeat, freshness index | [ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Learning from failures | Seven blameless incident write-ups with root cause and corrective action | [INCIDENTS.md](docs/INCIDENTS.md) |
-
-> Decision support only: the system has **no broker access** and can't place orders, by design. Initial version published Dec 2026; development continues in the open.
-
----
+| Anyone who finds the URL can post data | Shared-secret auth that fails closed; the secret is stripped before anything is stored, queued or logged | [receiver.gs](src/apps_script/receiver.gs) |
+| Spreadsheet formula injection | Type and column allow-list; values starting with `=`, `+`, `-` or `@` stored as text | [receiver.gs](src/apps_script/receiver.gs) |
+| Prompt injection against the AI agent | No broker or messaging tools, "data is not instructions" rule, human makes every decision | [SECURITY.md](docs/SECURITY.md) |
+| Bursts of webhooks lose data | Write-behind queue, replay protection, stale-write protection | [receiver.gs](src/apps_script/receiver.gs) |
+| A hard daily compute quota | Per-job runtime meter and tiered load shedding; the watchdog is never shed | [ops_scheduler.gs](src/apps_script/ops_scheduler.gs) |
+| "Up" does not mean "working" | Freshness checks per chart, one e-mail per problem, recovery notice | [ops_scheduler.gs](src/apps_script/ops_scheduler.gs) |
+| Third-party rate limits and outages | Exponential back-off on 429/503, redundant feeds, per-source health | [news_poller.gs](src/apps_script/news_poller.gs) |
+| Missing data mistaken for a result | Explicit `NO DATA` state; verdicts need a sample size and a margin | [outcome_scoring.gs](src/apps_script/outcome_scoring.gs) |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  TV["TradingView<br/>Pine Script v6<br/>8 charts"] -- "HTTPS JSON + secret" --> R["Apps Script<br/>webhook receiver"]
-  RSS["7 RSS feeds"] -- "polled 1-15 min" --> P["Apps Script<br/>news poller"]
+  TV["TradingView<br/>16 charts"] -- "HTTPS JSON + secret" --> R["Webhook receiver"]
   R --> S[("Google Sheet<br/>datastore + audit log")]
-  P --> S
-  S -- "read-only" --> A["Scheduled AI agent<br/>12:45 · 4:10 · 7:05 AM CT"]
-  A --> M["Push briefing"]
+  R -. "lock busy" .-> Q["Inbox queue"]
+  Q -. "next write drains" .-> S
+  F["7 news feeds"] --> O["Scheduler<br/>news · watchdog · scoring"]
+  O <--> S
+  O -- "one e-mail per problem" --> H["Operator"]
+  S --> A["Scheduled AI agent<br/>4 runs per weekday"]
+  A -- "briefing" --> H
 ```
 
-Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+Design decisions and trade-offs: [ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
-## Highlights
+## Start here
 
-- **Authenticated, validated ingestion.** Shared-secret auth that fails closed, a secret kept in Script Properties (never in code), a type and column allow-list, and the secret stripped before storage. Every rejected request goes to an audit tab. → [SECURITY.md](docs/SECURITY.md)
-- **Threat-modeled.** STRIDE analysis covering spoofing, formula injection, prompt injection against the AI agent, and DoS, with controls mapped to NIST CSF 2.0, CIS Controls and OWASP ASVS.
-- **Resilient by design.**
-  - Exponential back-off on HTTP 429/503 (10 → 20 → 40 → 60 min)
-  - Redundant news sources, so the stream stays healthy if any one is fresh
-  - Locks never held across network I/O
-  - Bounded logs
-  - Market-aware polling that stays inside platform quotas
-- **Observable.** Per-source health (FRESH / STALE / RATE LIMITED / BACKOFF / ERROR), a heartbeat, a freshness index, and briefings that report feed health before any analysis.
-- **Operated like production.** A runbook, zero-downtime redeploys (same URL), and seven blameless incident write-ups with root cause and corrective action. → [INCIDENTS.md](docs/INCIDENTS.md)
-- **Tested.** 15 unit tests run the Apps Script code against in-memory service mocks with zero dependencies. CI runs them on every push and also scans for leaked secrets, Sheet IDs and web-app URLs.
-
-## Tech stack
-
-`Google Apps Script (JavaScript V8)` · `Google Sheets / Workspace APIs` · `TradingView Pine Script v6` · `Webhooks / JSON` · `RSS / Atom (XML)` · `Node.js test runner` · `GitHub Actions` · `Cron (America/Chicago)` · `AI agents (scheduled, tool-using)` · `Mermaid`
+| If you have | Read |
+|---|---|
+| 2 minutes | The table above |
+| 5 minutes | [INCIDENTS.md](docs/INCIDENTS.md), especially INC-008 to INC-010: what broke, why, and what changed |
+| 10 minutes | [SECURITY.md](docs/SECURITY.md): STRIDE threat model with residual risks, mapped to NIST CSF 2.0, CIS Controls and OWASP ASVS |
+| A terminal | `git clone` this repo and run `npm test` (Node 20+, nothing to install) |
 
 ## Repository map
 
 ```
-src/
-  apps_script/receiver.gs        webhook endpoint: auth, validation, routing, audit
-  apps_script/news_poller.gs     7-source poller: cadence, freshness, de-dup, back-off, health
-  pine/section18_snapshot_webhook.pine   indicator module that emits snapshots + events
-playbooks/market_read_playbook.md        analysis method the agent follows
-automation/scheduled_checks.md           the three nightly scheduled checks
-docs/ARCHITECTURE.md · SECURITY.md · RUNBOOK.md · INCIDENTS.md
-tests/                                   unit tests + Apps Script mocks
-.github/workflows/ci.yml                 tests + secret scan
+src/apps_script/
+  receiver.gs           webhook endpoint: auth, validation, queue, replay protection, audit
+  ops_scheduler.gs      job scheduler: runtime budget, failure isolation, watchdog, alerting
+  outcome_scoring.gs    pure functions: signal scoring and statistical verdicts
+  news_poller.gs        7-source poller: cadence, freshness, de-duplication, back-off
+src/pine/               TradingView module that emits the JSON (data contract only)
+docs/                   ARCHITECTURE · SECURITY · RUNBOOK · INCIDENTS
+playbooks/, automation/ the method and schedule the AI agent follows
+tests/                  38 tests against in-memory mocks of the Apps Script services
 ```
 
-## Quick start
+**Stack:** Google Apps Script (JavaScript) · Google Sheets · TradingView Pine Script v6 · webhooks / JSON · RSS · Node.js test runner · GitHub Actions
 
-```bash
-git clone https://github.com/stephenbcollins-2025/market-intelligence-pipeline.git
-cd market-intelligence-pipeline
-npm test        # Node 20+, no install step needed
-```
+## What is not here
 
-Deploying it for real takes a Google account and TradingView alerts: see [docs/RUNBOOK.md](docs/RUNBOOK.md).
-
-## Scope and disclaimer
-
-The private indicator logic (scoring engine, state machine, sizing) is not published. The Pine module here shows only the integration contract. Live endpoints, Sheet IDs and secrets are excluded, and CI blocks them from being committed. Nothing here is financial advice.
+This is a published edition of a private system. The trading strategy (scoring engine, entry rules, position sizing), live URLs, Sheet IDs, secrets and account details are excluded, and CI blocks the known secret and ID patterns. `ops_scheduler.gs` and `outcome_scoring.gs` are condensed from larger production files so they can be read and tested on their own. Changes are listed in [CHANGELOG.md](CHANGELOG.md). Nothing here is financial advice.
 
 ---
 
-**Stephen Collins**: cybersecurity and cloud security professional (CompTIA Security+, A+, Google Cybersecurity). Nashville, TN.
+**Stephen Collins** · cybersecurity and cloud security · CompTIA Security+, A+ · Nashville, TN
 [LinkedIn](https://linkedin.com/in/stephen-b-collins) · [GitHub](https://github.com/stephenbcollins-2025)

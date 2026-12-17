@@ -12,10 +12,10 @@ An analysis runbook that an AI agent (or a person) follows to turn the pipeline'
 All logs append, newest rows at the bottom. Sheet ID: `<SHEET_ID>`.
 
 1. **`Meta!A1:B7` first.** B2 = Snapshots last row, B3 = newest bar (CT), B4 = Events last row, B5 = News last row, B6 = NewsStatus last row, B7 = poller heartbeat. 0 = tab missing. Never use the grid row count.
-2. **`Latest`**: one row per symbol + timeframe. Expected MNQ1! and MES1! on 5 / 30 / 60 / 240, plus MNQ1! 40R (40-tick range chart mirroring the execution chart). Name any missing row.
-3. **`Snapshots` tail** (N = Meta!B2): full read `A{N-450}:BD{N}` (~14 h); delta read `A{N-60}:BD{N}`. Sort by `bar_close_ms` (not the text time), drop duplicates on sym + tf + bar_close_ct, ignore `sym = TEST`.
-4. **`Events`** `A1:O{Meta!B4}`. If only a header exists, report "Events feed: no rows received", never "no signals". Mention `Debug` only if it shows `wrong secret` or unexpected traffic.
-5. **Freshness:** 5m rows older than ~35 min during market hours = stale. No data Fri 4 PM → Sun 5 PM CT and during the 4–5 PM CT halt is normal.
+2. **`Latest`**: one row per symbol + timeframe. Expected MNQ1! and MES1! on 1 / 5 / 15 / 30 / 60 / 240, plus MYM1! on 1 / 5 / 60 / 240 for context. Name any missing row.
+3. **`Snapshots` tail** (N = Meta!B2): full read `A{N-3200}:BD{N}` (~14 h); delta read `A{N-250}:BD{N}`. Sort by `bar_close_ms` (not the text time), drop duplicates on sym + tf + bar_close_ct, ignore `sym = TEST`.
+4. **`Events`** `A1:O{Meta!B4}`. If only a header exists, report "Events feed: no rows received", never "no signals". Mention `Debug` only if it shows `unauthorized` or unexpected traffic.
+5. **Freshness:** 5m rows older than ~12 min during market hours = stale. No data Fri 4 PM → Sun 5 PM CT and during the 4–5 PM CT halt is normal.
 
 **News**
 

@@ -11,6 +11,10 @@ function makeSheet(name) {
     name,
     rows,
     getLastRow: () => rows.length,
+    getMaxRows: () => rows.length + 1000,
+    getMaxColumns: () => 100,
+    insertRowsAfter: () => {},
+    insertColumnsAfter: () => {},
     getLastColumn: () => rows.reduce((m, r) => Math.max(m, r.length), 0),
     appendRow: (r) => { rows.push(r.slice()); },
     setFrozenRows: () => {},
@@ -28,6 +32,7 @@ function makeSheet(name) {
       };
       return {
         getValues: slice,
+        getValue: () => slice()[0][0],
         getDisplayValues: () => slice().map((r2) => r2.map((v) => String(v))),
         setValues: (vals) => vals.forEach((vr, i) => {
           rows[r - 1 + i] = rows[r - 1 + i] || [];
@@ -58,10 +63,14 @@ function formatDate(date, tz, pattern) {
 
 // Loads one or more .gs files into a fresh sandbox with mocked services.
 // opts.now (ms) freezes the clock; opts.props seeds Script Properties; opts.fetch mocks UrlFetchApp.
+// env.lock.free = false simulates another execution holding the script lock; env.mails collects e-mails.
 function loadGas(files, opts = {}) {
   const sheets = {};
   const props = Object.assign({}, opts.props || {});
   const logs = [];
+  const mails = [];
+  const lock = { free: true };
+  const cache = {};
   const RealDate = Date;
   let nowMs = opts.now || RealDate.now();
   class FakeDate extends RealDate {
@@ -76,7 +85,7 @@ function loadGas(files, opts = {}) {
     Date: FakeDate,
     JSON, Math, Number, String, Object, Array, isNaN, encodeURIComponent,
     SpreadsheetApp: { getActiveSpreadsheet: () => ss },
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    LockService: { getScriptLock: () => ({ tryLock: () => lock.free, releaseLock: () => {} }) },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperty: (k) => (k in props ? props[k] : null),
@@ -84,6 +93,14 @@ function loadGas(files, opts = {}) {
         deleteProperty: (k) => { delete props[k]; }
       })
     },
+    CacheService: {
+      getScriptCache: () => ({
+        get: (k) => (cache[k] && cache[k].until > nowMs ? cache[k].v : null),
+        put: (k, v, sec) => { cache[k] = { v: String(v), until: nowMs + (sec || 600) * 1000 }; },
+        remove: (k) => { delete cache[k]; }
+      })
+    },
+    MailApp: { getRemainingDailyQuota: () => 100, sendEmail: (to, subject, body) => mails.push({ to, subject, body }) },
     Utilities: { formatDate },
     ContentService: { createTextOutput: (m) => ({ getContent: () => m }) },
     Logger: { log: (m) => logs.push(m) },
@@ -96,7 +113,7 @@ function loadGas(files, opts = {}) {
     vm.runInContext(src, sandbox, { filename: f });
   });
   return {
-    g: sandbox, sheets, props, logs,
+    g: sandbox, sheets, props, logs, mails, lock,
     setNow: (ms) => { nowMs = ms; },
     run: (code) => vm.runInContext(code, sandbox)
   };
