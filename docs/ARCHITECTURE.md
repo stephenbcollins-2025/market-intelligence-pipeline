@@ -9,7 +9,7 @@ Produce a reliable, unattended pre-session market briefing for an intraday futur
 ```mermaid
 flowchart LR
   subgraph TradingView
-    I["Pine Script v6 indicator<br/>(16 charts: three index futures,<br/>1 minute to 4 hours)"]
+    I["Pine Script v6 indicator<br/>(19 charts: three index futures,<br/>1 minute to 1 day)"]
   end
   subgraph Google Cloud ["Google Workspace (serverless)"]
     R["Apps Script web app<br/>receiver.gs"]
@@ -59,7 +59,7 @@ flowchart LR
 | **Redundant squawk sources** | The fastest free feed rate-limits Google's shared egress IPs (HTTP 429). Two independent backups keep the headline stream alive; the category is "healthy" if any one source is fresh (INC-005) |
 | **Cloud scheduled agent instead of desktop automation** | Desktop screenshot automation needed a human to approve permission prompts at 1 AM. Moving to a cloud agent reading structured data removed the human from the loop |
 | **No broker integration, by design** | The system is decision support. It can't place, modify or cancel orders, which removes the highest-impact failure mode entirely |
-| **Write-behind queue instead of a longer lock wait** | At the top of the hour up to 16 webhooks land within seconds. Waiting longer only moves the timeout to the sender. `appendRow` is atomic, so a busy request can park its message without the lock and return at once (INC-008) |
+| **Write-behind queue instead of a longer lock wait** | At the top of the hour up to 19 webhooks land within seconds. Waiting longer only moves the timeout to the sender. `appendRow` is atomic, so a busy request can park its message without the lock and return at once (INC-008) |
 | **Never overwrite newer state with older data** | Queued messages are written late by definition, so `Latest` compares bar times before updating |
 | **Runtime as a budget** | The documented limit is 90 minutes a day, after which the platform may stop every trigger. It was not enforced on every day that went over, so the system sets its own limits: metering each job and shedding the least important first turns a possible outage into a planned degradation (INC-010) |
 | **Receiver and scheduler are separate projects** | They don't share a lock, so a slow background job can't delay a webhook |
@@ -89,7 +89,7 @@ flowchart LR
 
 | Flow | Volume |
 |---|---|
-| Snapshots | ~230 rows/hour across 16 charts; capped at 5,000 rows (about a day), with a daily CSV archive in the live system |
+| Snapshots | ~230 rows/hour across 19 charts; capped at 5,000 rows (about a day), with a daily CSV archive in the live system |
 | Events | Bursty; capped at 2,000 rows |
 | News | ~50–200 rows/day after filtering; 72-hour retention, hard cap 4,000 rows |
 | Apps Script trigger runtime | The tightest constraint: 90 min/day on a consumer account. Metered per job, with load shedding at 70, 82 and 87 minutes (INC-010) |
