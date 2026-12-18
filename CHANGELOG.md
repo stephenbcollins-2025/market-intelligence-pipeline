@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1 (2026-12-18)
+
+**Changed**
+- Documentation updated from 16 charts to 19: the 3-minute charts were retired, and daily charts plus more MYM timeframes were added. Load is still about 230 snapshots an hour, most of them from the three 1-minute charts.
+
 ## 2.0.0 (2026-12-17)
 
 **Added**

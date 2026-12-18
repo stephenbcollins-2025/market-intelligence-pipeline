@@ -4,11 +4,11 @@
 
 **How I threat-modeled, hardened and operate a serverless webhook pipeline that I use every trading day.**
 
-Sixteen live charts post market data to an authenticated endpoint. A scheduler polls news, watches data freshness and scores past signals. A scheduled AI agent reads the result and writes a briefing. The data happens to be futures-market data; the security and operations engineering is the point of this repo.
+Nineteen live charts post market data to an authenticated endpoint. A scheduler polls news, watches data freshness and scores past signals. A scheduled AI agent reads the result and writes a briefing. The data happens to be futures-market data; the security and operations engineering is the point of this repo.
 
 | | |
 |---|---|
-| **Load** | 16 chart feeds, about 230 snapshots an hour, arriving in bursts at each bar close |
+| **Load** | 19 chart feeds (1 minute to 1 day), about 230 snapshots an hour, arriving in bursts at each bar close |
 | **Reliability** | On Dec 17, 2026 (through 2 PM CT): 61 messages hit a busy lock, 61 queued, **0 dropped** |
 | **Cost** | $0 infrastructure, designed around a 90-minute daily compute quota |
 | **Quality** | 38 unit tests, CI secret scan, 12 blameless incident write-ups |
@@ -32,7 +32,7 @@ Sixteen live charts post market data to an authenticated endpoint. A scheduler p
 
 ```mermaid
 flowchart LR
-  TV["TradingView<br/>16 charts"] -- "HTTPS JSON + secret" --> R["Webhook receiver"]
+  TV["TradingView<br/>19 charts"] -- "HTTPS JSON + secret" --> R["Webhook receiver"]
   R --> S[("Google Sheet<br/>datastore + audit log")]
   R -. "lock busy" .-> Q["Inbox queue"]
   Q -. "next write drains" .-> S
