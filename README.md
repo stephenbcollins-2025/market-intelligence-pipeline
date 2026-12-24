@@ -76,5 +76,5 @@ This is a published edition of a private system. The trading strategy (scoring e
 
 ---
 
-**Stephen Collins** · cybersecurity and cloud security · CompTIA Security+, A+ · Nashville, TN
+**Stephen Collins** · security educator and customer success professional · CompTIA Security+, A+ · Nashville, TN
 [LinkedIn](https://linkedin.com/in/stephen-b-collins) · [GitHub](https://github.com/stephenbcollins-2025)
